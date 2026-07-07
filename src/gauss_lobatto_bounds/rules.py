@@ -22,6 +22,7 @@ Version
 from __future__ import annotations
 
 import math
+import warnings
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal, Union, cast, overload
@@ -43,6 +44,7 @@ __all__ = [
     "apply_rule_on_interval",
     "peano_kernel_gauss_legendre",
     "peano_kernel_gauss_lobatto",
+    "radau_quadrature_kernel_midpoint",
     "radau_curvature_kernel_midpoint",
     "kernel_dominance_ratio",
     "certified_estimator_weights",
@@ -652,19 +654,19 @@ def peano_kernel_gauss_lobatto(
 
 
 @overload
-def radau_curvature_kernel_midpoint(n: int, t: float) -> float: ...
+def radau_quadrature_kernel_midpoint(n: int, t: float) -> float: ...
 
 
 @overload
-def radau_curvature_kernel_midpoint(n: int, t: np.ndarray) -> np.ndarray: ...
+def radau_quadrature_kernel_midpoint(n: int, t: np.ndarray) -> np.ndarray: ...
 
 
-def radau_curvature_kernel_midpoint(
+def radau_quadrature_kernel_midpoint(
     n: int,
     t: ArrayLike,
 ) -> ArrayLike:
     """
-    Compute the Radau curvature kernel K^R_n for the Radau midpoint functional.
+    Compute the Radau quadrature kernel K^R_n for the Radau midpoint functional.
 
     The midpoint functional is defined as M^R_n = (R^ℓ_{n+1} + R^r_{n+1}) / 2,
     and the kernel is
@@ -703,8 +705,14 @@ def radau_curvature_kernel_midpoint(
     right_rule = gauss_radau_right_rule(n)
 
     power = 2 * n
-    phi_left = np.maximum(left_rule.nodes[np.newaxis, :] - t_arr[:, np.newaxis], 0.0) ** power
-    phi_right = np.maximum(right_rule.nodes[np.newaxis, :] - t_arr[:, np.newaxis], 0.0) ** power
+    phi_left = (
+        np.maximum(left_rule.nodes[np.newaxis, :] - t_arr[:, np.newaxis], 0.0)
+        ** power
+    )
+    phi_right = (
+        np.maximum(right_rule.nodes[np.newaxis, :] - t_arr[:, np.newaxis], 0.0)
+        ** power
+    )
 
     radau_left = np.sum(left_rule.weights[np.newaxis, :] * phi_left, axis=-1)
     radau_right = np.sum(right_rule.weights[np.newaxis, :] * phi_right, axis=-1)
@@ -714,6 +722,35 @@ def radau_curvature_kernel_midpoint(
     kernel = (midpoint_term - integral_term) / float(math.factorial(2 * n))
 
     return float(kernel[0]) if scalar_input else kernel
+
+
+@overload
+def radau_curvature_kernel_midpoint(n: int, t: float) -> float: ...
+
+
+@overload
+def radau_curvature_kernel_midpoint(n: int, t: np.ndarray) -> np.ndarray: ...
+
+
+def radau_curvature_kernel_midpoint(
+    n: int,
+    t: ArrayLike,
+) -> ArrayLike:
+    """
+    Deprecated alias for :func:`radau_quadrature_kernel_midpoint`.
+
+    The phrase ``Radau curvature kernel`` was used in an earlier draft of the
+    manuscript and companion code.  The object is a Peano kernel associated
+    with the averaged left--right Radau quadrature functional, so the public
+    name :func:`radau_quadrature_kernel_midpoint` is now preferred.
+    """
+    warnings.warn(
+        "radau_curvature_kernel_midpoint is deprecated; "
+        "use radau_quadrature_kernel_midpoint instead.",
+        DeprecationWarning,
+        stacklevel=2,
+    )
+    return radau_quadrature_kernel_midpoint(n, t)
 
 
 def kernel_dominance_ratio(

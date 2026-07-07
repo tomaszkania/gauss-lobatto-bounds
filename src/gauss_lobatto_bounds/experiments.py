@@ -34,6 +34,7 @@ import numpy as np
 
 from .adaptive import (
     CertifiedAdaptiveIntegrator,
+    FunctionCache,
     find_min_intervals_uniform,
     integrate_uniform,
 )
@@ -43,12 +44,16 @@ if TYPE_CHECKING:
     import pandas as pd
 
 __all__ = [
+    "AdaptiveSimpsonResult",
     "BenchmarkProblem",
     "default_benchmark_suite",
     "extended_benchmark_suite",
     "truncated_power_problem",
     "stieltjes_kernel_problem",
     "application_benchmark_suite",
+    "adaptive_simpson_integral",
+    "compare_with_adaptive_simpson",
+    "compare_stieltjes_adaptive_costs",
     "run_suite",
     "run_suite_single_tol",
     "run_table_min_intervals_by_tol",
@@ -103,6 +108,194 @@ class BenchmarkProblem:
     exact: float
     convexity_order: int = -1
     notes: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class AdaptiveSimpsonResult:
+    """
+    Result of a non-certified adaptive Simpson comparison run.
+
+    The error indicator is the classical local ``1/15`` Richardson estimate.
+    It is included only as a benchmark comparator; unlike the Gauss--Lobatto
+    certificate, it is not a proof of the absolute error under the higher-order
+    convexity hypotheses.
+
+    Parameters
+    ----------
+    approx : float
+        Computed adaptive Simpson approximation.
+    error_estimate : float
+        Sum of local Simpson error indicators.
+    n_intervals : int
+        Number of accepted adaptive panels.
+    num_evals : int
+        Number of distinct integrand evaluations.
+    strategy : {'adaptive_simpson'}
+        Strategy identifier.
+    max_depth_reached : bool, default=False
+        Whether at least one panel was accepted only because ``max_depth`` was
+        reached.
+    """
+
+    approx: float
+    error_estimate: float
+    n_intervals: int
+    num_evals: int
+    strategy: Literal["adaptive_simpson"] = "adaptive_simpson"
+    max_depth_reached: bool = False
+
+    @property
+    def is_certified(self) -> bool:
+        """Return ``False`` because the Simpson indicator is not a certificate."""
+        return False
+
+
+def _simpson_panel(
+    *,
+    a: float,
+    b: float,
+    fa: float,
+    fm: float,
+    fb: float,
+) -> float:
+    """Return Simpson's approximation on a single interval."""
+    return (b - a) * (fa + 4.0 * fm + fb) / 6.0
+
+
+def adaptive_simpson_integral(
+    *,
+    f: ScalarFunc,
+    interval: tuple[float, float],
+    tol: float,
+    max_depth: int = 40,
+) -> AdaptiveSimpsonResult:
+    """
+    Integrate with the classical adaptive Simpson rule.
+
+    This helper provides a reproducible, dependency-free comparison with a
+    familiar adaptive method.  The returned ``error_estimate`` is the usual
+    Simpson local extrapolation indicator, not a rigorous one-sided or
+    higher-convexity certificate.
+
+    Parameters
+    ----------
+    f : callable
+        Scalar integrand.
+    interval : tuple of float
+        Integration interval ``(a, b)``.
+    tol : float
+        Target value for the accumulated Simpson error indicator.
+    max_depth : int, default=40
+        Maximum depth of recursive bisection.
+
+    Returns
+    -------
+    AdaptiveSimpsonResult
+        Approximation and computational diagnostics.
+
+    Raises
+    ------
+    ValueError
+        If the interval, tolerance, or depth is invalid.
+    """
+    a, b = interval
+    if not (a < b):
+        raise ValueError(f"Require a < b, but received a={a}, b={b}.")
+    if tol <= 0.0:
+        raise ValueError(f"Require tol > 0, received {tol}.")
+    if max_depth < 1:
+        raise ValueError(f"Require max_depth >= 1, received {max_depth}.")
+
+    cache = FunctionCache(f)
+
+    def recurse(
+        left: float,
+        right: float,
+        f_left: float,
+        f_mid: float,
+        f_right: float,
+        whole: float,
+        local_tol: float,
+        depth: int,
+    ) -> tuple[float, float, int, bool]:
+        """Recursive adaptive Simpson step."""
+        mid = 0.5 * (left + right)
+        left_mid = 0.5 * (left + mid)
+        right_mid = 0.5 * (mid + right)
+        f_left_mid = cache(left_mid)
+        f_right_mid = cache(right_mid)
+        left_est = _simpson_panel(
+            a=left,
+            b=mid,
+            fa=f_left,
+            fm=f_left_mid,
+            fb=f_mid,
+        )
+        right_est = _simpson_panel(
+            a=mid,
+            b=right,
+            fa=f_mid,
+            fm=f_right_mid,
+            fb=f_right,
+        )
+        refined = left_est + right_est
+        delta = refined - whole
+        err = abs(delta) / 15.0
+
+        if err <= local_tol:
+            return float(refined + delta / 15.0), float(err), 1, False
+        if depth <= 0:
+            return float(refined + delta / 15.0), float(err), 1, True
+
+        left_result = recurse(
+            left,
+            mid,
+            f_left,
+            f_left_mid,
+            f_mid,
+            left_est,
+            0.5 * local_tol,
+            depth - 1,
+        )
+        right_result = recurse(
+            mid,
+            right,
+            f_mid,
+            f_right_mid,
+            f_right,
+            right_est,
+            0.5 * local_tol,
+            depth - 1,
+        )
+        return (
+            left_result[0] + right_result[0],
+            left_result[1] + right_result[1],
+            left_result[2] + right_result[2],
+            left_result[3] or right_result[3],
+        )
+
+    mid = 0.5 * (a + b)
+    fa = cache(a)
+    fm = cache(mid)
+    fb = cache(b)
+    initial = _simpson_panel(a=a, b=b, fa=fa, fm=fm, fb=fb)
+    approx, error_estimate, n_intervals, max_depth_reached = recurse(
+        a,
+        b,
+        fa,
+        fm,
+        fb,
+        initial,
+        tol,
+        max_depth,
+    )
+    return AdaptiveSimpsonResult(
+        approx=float(approx),
+        error_estimate=float(error_estimate),
+        n_intervals=int(n_intervals),
+        num_evals=cache.num_evals,
+        max_depth_reached=bool(max_depth_reached),
+    )
 
 
 def default_benchmark_suite() -> list[BenchmarkProblem]:
@@ -373,6 +566,7 @@ def application_benchmark_suite() -> list[BenchmarkProblem]:
     """
     return [
         truncated_power_problem(knot=0.37, power=7.0),
+        stieltjes_kernel_problem(delta=1e-2),
         stieltjes_kernel_problem(delta=1e-4),
         stieltjes_kernel_problem(delta=1e-6),
     ]
@@ -486,6 +680,149 @@ def compare_with_global_gauss_legendre(
         )
 
     return _dataframe(rows)
+
+
+def compare_with_adaptive_simpson(
+    *,
+    problem: BenchmarkProblem,
+    certified_n: int = 4,
+    tol: float = 1e-8,
+    simpson_tol: float | None = None,
+    max_intervals: int = 200_000,
+    max_depth: int = 40,
+) -> pd.DataFrame:
+    """
+    Compare certified greedy ``Q_n`` with adaptive Simpson on one problem.
+
+    Parameters
+    ----------
+    problem : BenchmarkProblem
+        Benchmark with a known exact integral.
+    certified_n : int, default=4
+        Parameter ``n`` in the certified estimator ``Q_n``.
+    tol : float, default=1e-8
+        Certified tolerance for the greedy ``Q_n`` run.
+    simpson_tol : float, optional
+        Target Simpson error indicator.  If omitted, ``tol`` is used.
+    max_intervals : int, default=200_000
+        Maximum number of intervals for the certified greedy run.
+    max_depth : int, default=40
+        Maximum bisection depth for adaptive Simpson.
+
+    Returns
+    -------
+    pandas.DataFrame
+        Two-row comparison table.  The certified row has ``certified=True``;
+        the Simpson row uses the same column ``error_indicator`` but is marked
+        ``certified=False``.
+    """
+    if tol <= 0.0:
+        raise ValueError(f"Require tol > 0, received {tol}.")
+    if simpson_tol is None:
+        simpson_tol = tol
+    if simpson_tol <= 0.0:
+        raise ValueError(f"Require simpson_tol > 0, received {simpson_tol}.")
+
+    certified = CertifiedAdaptiveIntegrator(
+        n=certified_n,
+        tol=tol,
+        max_intervals=max_intervals,
+    ).integrate(f=problem.f, interval=problem.interval)
+    simpson = adaptive_simpson_integral(
+        f=problem.f,
+        interval=problem.interval,
+        tol=simpson_tol,
+        max_depth=max_depth,
+    )
+
+    rows: list[dict[str, object]] = [
+        {
+            "problem": problem.name,
+            "method": f"certified Q_{certified_n} greedy",
+            "approx": certified.approx,
+            "abs_error": abs(certified.approx - problem.exact),
+            "error_indicator": certified.bound,
+            "indicator_type": "certified bound",
+            "certified": True,
+            "n_intervals": certified.n_intervals,
+            "evaluations": certified.num_evals,
+            "max_depth_reached": False,
+        },
+        {
+            "problem": problem.name,
+            "method": "adaptive Simpson",
+            "approx": simpson.approx,
+            "abs_error": abs(simpson.approx - problem.exact),
+            "error_indicator": simpson.error_estimate,
+            "indicator_type": "Simpson estimate",
+            "certified": False,
+            "n_intervals": simpson.n_intervals,
+            "evaluations": simpson.num_evals,
+            "max_depth_reached": simpson.max_depth_reached,
+        },
+    ]
+    return _dataframe(rows)
+
+
+def compare_stieltjes_adaptive_costs(
+    *,
+    deltas: Sequence[float] = (1e-2, 1e-4, 1e-6),
+    certified_n: int = 4,
+    tol: float = 1e-8,
+    simpson_tol: float | None = None,
+    max_intervals: int = 200_000,
+    max_depth: int = 40,
+) -> pd.DataFrame:
+    """
+    Compare adaptive costs for the near-pole Stieltjes kernels.
+
+    This is the table requested by the referees for
+    ``integral_0^1 dx / (x + delta)`` with ``delta = 1e-2, 1e-4, 1e-6``.
+
+    Parameters
+    ----------
+    deltas : sequence of float, default=(1e-2, 1e-4, 1e-6)
+        Positive pole distances.
+    certified_n : int, default=4
+        Parameter in the certified estimator ``Q_n``.
+    tol : float, default=1e-8
+        Certified tolerance for the greedy ``Q_n`` runs.
+    simpson_tol : float, optional
+        Simpson target indicator; if omitted, ``tol`` is used.
+    max_intervals : int, default=200_000
+        Maximum number of intervals for certified greedy runs.
+    max_depth : int, default=40
+        Maximum bisection depth for adaptive Simpson.
+
+    Returns
+    -------
+    pandas.DataFrame
+        Comparison table with one certified and one Simpson row for each
+        ``delta``.
+    """
+    rows = []
+    for delta in deltas:
+        problem = stieltjes_kernel_problem(delta=float(delta))
+        table = compare_with_adaptive_simpson(
+            problem=problem,
+            certified_n=certified_n,
+            tol=tol,
+            simpson_tol=simpson_tol,
+            max_intervals=max_intervals,
+            max_depth=max_depth,
+        )
+        table.insert(0, "delta", float(delta))
+        rows.append(table)
+
+    if not rows:
+        return _dataframe([])
+    try:
+        import pandas as pd
+    except ImportError as exc:
+        raise RuntimeError(
+            "pandas is required for this function. Install it via `pip install pandas`."
+        ) from exc
+    return pd.concat(rows, ignore_index=True)
 
 
 def _dataframe(data: Any) -> pd.DataFrame:

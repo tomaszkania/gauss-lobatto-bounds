@@ -21,6 +21,7 @@ from gauss_lobatto_bounds import (
     kernel_dominance_ratio,
     peano_kernel_gauss_legendre,
     peano_kernel_gauss_lobatto,
+    radau_quadrature_kernel_midpoint,
     radau_curvature_kernel_midpoint,
 )
 
@@ -305,14 +306,14 @@ class TestPeanoKernels:
             peano_kernel_gauss_lobatto(0, 0.0)
 
 
-class TestRadauCurvatureKernel:
-    """Tests for the Radau curvature kernel."""
+class TestRadauQuadratureKernel:
+    """Tests for the Radau quadrature kernel."""
 
     @pytest.mark.parametrize("n", [2, 3, 4])
     def test_kernel_vanishes_at_endpoints(self, n: int) -> None:
         """Test that the Radau kernel vanishes at t = ±1."""
         # At t = 1, (x - t)_+ = 0 for x ≤ 1.
-        k1 = radau_curvature_kernel_midpoint(n, 1.0)
+        k1 = radau_quadrature_kernel_midpoint(n, 1.0)
         assert abs(k1) < 1e-13
 
 
@@ -320,8 +321,8 @@ class TestRadauCurvatureKernel:
     def test_kernel_is_odd(self, n: int) -> None:
         """Test that the Radau midpoint kernel is numerically odd."""
         t = np.linspace(-0.95, 0.95, 101)
-        kernel = radau_curvature_kernel_midpoint(n, t)
-        reflected = radau_curvature_kernel_midpoint(n, -t)
+        kernel = radau_quadrature_kernel_midpoint(n, t)
+        reflected = radau_quadrature_kernel_midpoint(n, -t)
 
         np.testing.assert_allclose(kernel, -reflected, atol=1e-13)
 
@@ -329,20 +330,28 @@ class TestRadauCurvatureKernel:
     def test_kernel_changes_sign(self, n: int) -> None:
         """Test that the Radau midpoint kernel changes sign."""
         t = np.linspace(-0.95, 0.95, 101)
-        kernel = radau_curvature_kernel_midpoint(n, t)
+        kernel = radau_quadrature_kernel_midpoint(n, t)
 
         assert float(np.min(kernel)) < 0.0
         assert float(np.max(kernel)) > 0.0
 
     def test_scalar_input(self) -> None:
         """Test that scalar input returns a scalar."""
-        result = radau_curvature_kernel_midpoint(3, 0.0)
+        result = radau_quadrature_kernel_midpoint(3, 0.0)
         assert isinstance(result, float)
 
     def test_invalid_n_raises(self) -> None:
         """Test that n < 1 raises ValueError."""
         with pytest.raises(ValueError, match="at least 1"):
-            radau_curvature_kernel_midpoint(0, 0.0)
+            radau_quadrature_kernel_midpoint(0, 0.0)
+
+    def test_deprecated_curvature_alias_warns(self) -> None:
+        """Check the deprecated name remains available for old notebooks."""
+        with pytest.warns(DeprecationWarning, match="radau_curvature_kernel_midpoint"):
+            old = radau_curvature_kernel_midpoint(3, 0.25)
+
+        new = radau_quadrature_kernel_midpoint(3, 0.25)
+        assert old == pytest.approx(new)
 
 
 class TestKernelDominanceRatio:

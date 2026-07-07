@@ -9,7 +9,10 @@ import pytest
 
 from gauss_lobatto_bounds import (
     CertifiedAdaptiveIntegrator,
+    adaptive_simpson_integral,
     application_benchmark_suite,
+    compare_stieltjes_adaptive_costs,
+    compare_with_adaptive_simpson,
     compare_with_global_gauss_legendre,
     global_gauss_legendre_integral,
     stieltjes_kernel_problem,
@@ -86,6 +89,7 @@ def test_application_benchmark_suite_contains_revision_examples() -> None:
 
     assert names == [
         "(x-0.37)_+^7 on [0, 1]",
+        "1/(x+0.01) on [0, 1]",
         "1/(x+0.0001) on [0, 1]",
         "1/(x+1e-06) on [0, 1]",
     ]
@@ -138,6 +142,62 @@ def test_compare_with_global_gauss_legendre_validation() -> None:
             tol=0.0,
             gauss_nodes=[8],
         )
+
+
+def test_adaptive_simpson_integral_exact_for_cubic() -> None:
+    """Check adaptive Simpson on a cubic polynomial and its diagnostics."""
+    result = adaptive_simpson_integral(
+        f=lambda x: x**3,
+        interval=(0.0, 1.0),
+        tol=1e-12,
+    )
+
+    assert result.approx == pytest.approx(0.25, abs=1e-14)
+    assert result.error_estimate == pytest.approx(0.0, abs=1e-16)
+    assert result.n_intervals == 1
+    assert result.num_evals == 5
+    assert not result.is_certified
+    assert not result.max_depth_reached
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "match"),
+    [
+        ({"interval": (1.0, 0.0), "tol": 1e-8}, "Require a < b"),
+        ({"interval": (0.0, 1.0), "tol": 0.0}, "tol > 0"),
+        ({"interval": (0.0, 1.0), "tol": 1e-8, "max_depth": 0}, "max_depth >= 1"),
+    ],
+)
+def test_adaptive_simpson_integral_validation(
+    kwargs: dict[str, object],
+    match: str,
+) -> None:
+    """Check input validation for adaptive Simpson."""
+    with pytest.raises(ValueError, match=match):
+        adaptive_simpson_integral(f=math.exp, **kwargs)
+
+
+def test_compare_with_adaptive_simpson_table() -> None:
+    """Check the certified-versus-Simpson comparison table."""
+    problem = stieltjes_kernel_problem(delta=1e-2)
+    table = compare_with_adaptive_simpson(problem=problem, certified_n=4, tol=1e-8)
+
+    assert list(table["method"]) == ["certified Q_4 greedy", "adaptive Simpson"]
+    assert bool(table.loc[0, "certified"])
+    assert not bool(table.loc[1, "certified"])
+    assert table.loc[0, "abs_error"] <= table.loc[0, "error_indicator"] + 1e-15
+    assert table.loc[0, "evaluations"] > 0
+    assert table.loc[1, "evaluations"] > 0
+
+
+def test_compare_stieltjes_adaptive_costs_table() -> None:
+    """Check the Stieltjes cost-comparison table requested by the referees."""
+    table = compare_stieltjes_adaptive_costs(deltas=[1e-2], certified_n=4, tol=1e-8)
+
+    assert table.shape[0] == 2
+    assert table["delta"].tolist() == [pytest.approx(1e-2), pytest.approx(1e-2)]
+    assert list(table["method"]) == ["certified Q_4 greedy", "adaptive Simpson"]
+
 
 
 def test_paper_truncated_power_certificate_is_reproducible() -> None:
