@@ -42,3 +42,6 @@ dist/
 
 # Misc
 *.log
+
+# Lean build artefacts
+lean/.lake/
