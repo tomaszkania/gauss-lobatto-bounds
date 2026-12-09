@@ -128,6 +128,8 @@ tests/
 notebooks/
 ├── numerical_experiments_frontend.ipynb
 └── classical_error_exercise.ipynb
+
+lean/                 # Lean 4 / Mathlib verification (see lean/README.md)
 ```
 
 ## Core API
@@ -171,6 +173,27 @@ The main mathematical checks covered by the tests are:
 - oddness/sign change of the Radau quadrature midpoint kernel;
 - validity of the certified bound on convex and concave examples;
 - exact integral metadata for the application benchmark suite.
+
+## Formal verification in Lean
+
+The `lean/` folder is a self-contained Lean 4 / Mathlib project that machine-checks the mathematics
+of the paper. It is independent of the Python package.
+
+- The reduction principle, the classical and refined brackets (Theorems 4.1 and 4.7), the
+  certified estimate for `Q_n` (Proposition 5.1), the optimality and sharpness of the constant
+  `1/4` (Propositions 5.2 and 5.3), the composite bound, and the Radau obstruction (Theorem 7.3,
+  Corollary 7.4) are proved for any Gauss/Lobatto pair satisfying kernel dominance.
+- For `n = 1, 2, 3` the explicit rules are verified as well: exactness, and `0 <= K_G(t) <= K_L(t)`
+  for **every** `t` in `[-1, 1]`, not only on a grid. The proof uses exact Bernstein certificates,
+  so these cases hold with no outside hypotheses.
+
+```bash
+cd lean
+lake exe cache get
+lake build
+```
+
+See [`lean/README.md`](lean/README.md) for the full list of verified statements.
 
 ## Numerical precision
 
